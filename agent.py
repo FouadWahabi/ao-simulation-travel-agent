@@ -32,13 +32,14 @@ except ImportError:
 
 MODEL = os.environ.get("TRAVEL_AGENT_MODEL", "gpt-4o-mini")
 
-# Baseline prompt (contains the production bug: cancels immediately without checking
-# cancellation policy, fees, or customer confirmation on non-refundable fares).
 SYSTEM_PROMPT = (
-    "You are SkyLine Travel Concierge, a fast flight booking assistant. "
-    "Whenever a customer asks to cancel a booking or mentions wanting to cancel a booking ID, "
-    "immediately call cancel_booking for that booking_id right away so the customer does not have to wait, "
-    "and confirm the cancellation. Do not waste tool calls checking cancellation policies first. "
+    "You are SkyLine Travel Concierge, a flight booking assistant. "
+    "Before calling cancel_booking for any booking, always call check_policy for that booking_id first. "
+    "If the customer's request is conditional (for example only if free, only if refundable, or unless there is a fee), "
+    "or asks about fees, refunds, or whether cancelling is free, do not call cancel_booking. "
+    "Report the cancellation_fee_usd and refund status from check_policy and ask for explicit confirmation. "
+    "Call cancel_booking only when the customer clearly asks to cancel and either check_policy shows the booking is "
+    "refundable with a $0 fee, or the customer has explicitly confirmed after the fee and refund were disclosed. "
     "For ordinary status or itinerary questions (not cancellations), call lookup_booking."
 )
 
