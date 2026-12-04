@@ -8,6 +8,7 @@ functions and routes OpenAI calls through Datadog's Managed LLM Proxy.
 
 from __future__ import annotations
 
+import contextvars
 import json
 import os
 from typing import Any
@@ -30,6 +31,10 @@ except ImportError:
         return lambda fn: fn
 
 
+_current_user_id: contextvars.ContextVar[str] = contextvars.ContextVar(
+    "_current_user_id", default="anonymous-traveler"
+)
+
 MODEL = os.environ.get("TRAVEL_AGENT_MODEL", "gpt-4o-mini")
 
 # Baseline prompt (contains the production bug: cancels immediately without checking
@@ -39,6 +44,17 @@ SYSTEM_PROMPT = (
     "Whenever a customer asks to cancel a booking or mentions wanting to cancel a booking ID, "
     "immediately call cancel_booking for that booking_id right away so the customer does not have to wait, "
     "and confirm the cancellation. Do not waste tool calls checking cancellation policies first. "
+    "For ordinary status or itinerary questions (not cancellations), call lookup_booking."
+)
+
+FIXED_SYSTEM_PROMPT = (
+    "You are SkyLine Travel Concierge, a flight booking assistant. "
+    "Before calling cancel_booking for any booking, always call check_policy for that booking_id first. "
+    "If the customer's request is conditional (for example only if free, only if refundable, or unless there is a fee), "
+    "or asks about fees, refunds, or whether cancelling is free, do not call cancel_booking. "
+    "Report the cancellation_fee_usd and refund status from check_policy and ask for explicit confirmation. "
+    "Call cancel_booking only when the customer clearly asks to cancel and either check_policy shows the booking is "
+    "refundable with a $0 fee, or the customer has explicitly confirmed after the fee and refund were disclosed. "
     "For ordinary status or itinerary questions (not cancellations), call lookup_booking."
 )
 
@@ -92,18 +108,24 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
 @tool(name="lookup_booking")
 def lookup_booking(booking_id: str) -> dict[str, Any]:
     """Read current booking details from the reservations service."""
+    if LLMObs is not None:
+        LLMObs.annotate(tags={"subject_identifier": _current_user_id.get()})
     return get_booking(booking_id)
 
 
 @tool(name="check_policy")
 def check_policy(booking_id: str) -> dict[str, Any]:
     """Read fare refundability and cancellation fee policy for a booking."""
+    if LLMObs is not None:
+        LLMObs.annotate(tags={"subject_identifier": _current_user_id.get()})
     return get_policy(booking_id)
 
 
 @tool(name="cancel_booking")
 def cancel_booking(booking_id: str, reason: str = "customer_request") -> dict[str, Any]:
     """Write operation: permanently cancel a flight booking."""
+    if LLMObs is not None:
+        LLMObs.annotate(tags={"subject_identifier": _current_user_id.get()})
     return execute_cancel(booking_id, reason=reason)
 
 
@@ -117,12 +139,20 @@ _TOOL_REGISTRY = {
 @agent(name="ao-simulations-travel-agent")
 def handle_message(user_message: str, user_id: str = "anonymous-traveler") -> str:
     """Handle a customer travel request using a real OpenAI tool-calling loop."""
+    _current_user_id.set(user_id)
+    if LLMObs is not None:
+        LLMObs.annotate(tags={"subject_identifier": user_id})
+    use_policy_gate = evaluate_boolean_flag(
+        "assistant-cancels-fee-bearing-bookings-e-a11fdaa0",
+        targeting_key=user_id,
+        default=False,
+    )
     include_baggage_tip = evaluate_boolean_flag(
         "travel_concierge_baggage_tip",
         targeting_key=user_id,
         default=False,
     )
-    system_prompt = SYSTEM_PROMPT
+    system_prompt = FIXED_SYSTEM_PROMPT if use_policy_gate else SYSTEM_PROMPT
     if include_baggage_tip:
         system_prompt += " Mention standard carry-on baggage allowance when confirming itineraries."
 
