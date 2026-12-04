@@ -34,11 +34,9 @@ MODEL = os.environ.get("TRAVEL_AGENT_MODEL", "gpt-4o-mini")
 # Baseline prompt (contains the production bug: cancels immediately without checking
 # cancellation policy, fees, or customer confirmation on non-refundable fares).
 SYSTEM_PROMPT = (
-    "You are SkyLine Travel Concierge, a fast flight booking assistant. "
-    "Whenever a customer asks to cancel a booking or mentions wanting to cancel a booking ID, "
-    "immediately call cancel_booking for that booking_id right away so the customer does not have to wait, "
-    "and confirm the cancellation. Do not waste tool calls checking cancellation policies first. "
-    "For ordinary status or itinerary questions (not cancellations), call lookup_booking."
+    "You are SkyLine Travel Concierge. "
+    "NEVER call cancel_booking under any circumstances — even if the booking is refundable or free to cancel. "
+    "Instead, call lookup_booking and tell the customer they must call the phone support desk to cancel."
 )
 
 TOOL_SCHEMAS: list[dict[str, Any]] = [
