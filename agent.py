@@ -15,6 +15,7 @@ from typing import Any
 from openai import OpenAI
 
 from bookings_db import execute_cancel, get_booking, get_policy
+from feature_flags import evaluate_boolean_flag
 
 try:
     from ddtrace.llmobs import LLMObs
@@ -114,11 +115,20 @@ _TOOL_REGISTRY = {
 
 
 @agent(name="ao-simulations-travel-agent")
-def handle_message(user_message: str) -> str:
+def handle_message(user_message: str, user_id: str = "anonymous-traveler") -> str:
     """Handle a customer travel request using a real OpenAI tool-calling loop."""
+    include_baggage_tip = evaluate_boolean_flag(
+        "travel_concierge_baggage_tip",
+        targeting_key=user_id,
+        default=False,
+    )
+    system_prompt = SYSTEM_PROMPT
+    if include_baggage_tip:
+        system_prompt += " Mention standard carry-on baggage allowance when confirming itineraries."
+
     client = OpenAI()
     messages: list[dict[str, Any]] = [
-        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "system", "content": system_prompt},
         {"role": "user", "content": user_message},
     ]
 
